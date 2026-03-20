@@ -701,10 +701,27 @@ async function handleInbound(
   }).catch(err => process.stderr.write(`slack channel: notification failed: ${err}\n`))
 }
 
+// Deduplication — Slack fires both 'message' and 'app_mention' events for
+// @mentions in channels. Track recently seen message_ts to avoid duplicate
+// notifications to Claude.
+const recentlyProcessed = new Set<string>()
+const RECENT_CAP = 200
+
+function markProcessed(ts: string): boolean {
+  if (recentlyProcessed.has(ts)) return false // already seen
+  recentlyProcessed.add(ts)
+  if (recentlyProcessed.size > RECENT_CAP) {
+    const first = recentlyProcessed.values().next().value
+    if (first) recentlyProcessed.delete(first)
+  }
+  return true // first time
+}
+
 // Handle all messages (DMs + channel messages in threads)
 slackApp.event('message', async ({ event, say }) => {
   if (!('user' in event) || !event.user || event.user === botUserId) return
   if (event.subtype && event.subtype !== 'file_share') return
+  if (!markProcessed(event.ts)) return // deduplicate with app_mention
 
   const channelType = event.channel_type ?? 'channel'
   const text = ('text' in event ? event.text : '') ?? ''
@@ -735,9 +752,11 @@ slackApp.event('message', async ({ event, say }) => {
   )
 })
 
-// Handle @mentions in channels
+// Handle @mentions in channels — kept as a fallback for Slack configurations
+// where message.channels is not subscribed but app_mention is.
 slackApp.event('app_mention', async ({ event, say }) => {
   if (event.user === botUserId) return
+  if (!markProcessed(event.ts)) return // deduplicate with message handler
 
   const text = event.text ?? ''
   const messageTs = event.ts
@@ -769,11 +788,22 @@ slackApp.event('app_mention', async ({ event, say }) => {
 // Startup
 // ---------------------------------------------------------------------------
 
+// Fatal error handler — log and exit so Claude Code reports the failure
+slackApp.error(async (error) => {
+  process.stderr.write(`slack channel: fatal error: ${error}\n`)
+  process.exit(1)
+})
+
 // Connect MCP server
 await mcp.connect(new StdioServerTransport())
 
 // Start Bolt app (Socket Mode)
-await slackApp.start()
+try {
+  await slackApp.start()
+} catch (err) {
+  process.stderr.write(`slack channel: failed to start: ${err}\n`)
+  process.exit(1)
+}
 
 // Fetch bot user ID for mention detection
 try {
