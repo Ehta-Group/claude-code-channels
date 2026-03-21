@@ -160,6 +160,54 @@ This prevents anyone else from generating pairing codes. Only users in the allow
 
 ---
 
+## Sharing Data with Claude
+
+There are several ways to feed information into your Claude Code agent through Google Chat:
+
+### Text messages
+
+Type or paste text directly into the chat. Claude receives it as the message body. Good for short instructions, questions, and code snippets. Google Chat's message limit is 32,000 bytes (~28,000 characters) — for longer content, upload a file.
+
+### File uploads
+
+Click the **upload/attachment icon** in the message box, or **drag and drop** any file into the chat. Claude automatically downloads and reads the file based on its type:
+
+| File Type | What Claude Does |
+|-----------|-----------------|
+| **Images** (png, jpg, gif, webp, svg) | Downloads and **visually reads** the image — screenshots, diagrams, mockups, error messages, photos |
+| **Text/code** (md, txt, json, yaml, csv, py, ts, js, html, css, sql, sh, log) | Downloads and **reads the full text** — specs, configs, source code, logs |
+| **PDFs** | Downloads and **reads the document** — reports, documentation, papers |
+| **Other binary** (zip, tar, exe) | Downloads and **saves locally** — tells you the file path but can't read the raw content |
+
+Claude processes attached files **proactively** — you don't need to ask it to read them.
+
+### Pasting content
+
+You can paste content directly into the message box:
+- **Code snippets** — paste code and ask Claude to review, explain, or fix it
+- **Error messages** — paste stack traces or error output
+- **Markdown** — paste specs, docs, or notes (rendered as plain text in the message)
+- **URLs** — paste links for Claude to reference (it won't fetch them automatically, but can use them in context)
+
+### Screenshots
+
+Take a screenshot and paste it directly into Google Chat (Ctrl+V / Cmd+V). Claude downloads and visually processes it — great for sharing:
+- UI bugs or layout issues
+- Terminal output that's hard to copy as text
+- Diagrams or architecture sketches
+- Error dialogs or notifications
+
+### Sending files back
+
+Claude can send files back to you using the `upload_file` tool — uploads to Google Drive and shares a viewable link in the chat. This is useful for:
+- Long code output that exceeds message limits
+- Generated files (reports, configs, scripts)
+- Images or diagrams Claude creates
+
+See [File Uploads via Google Drive](#file-uploads-via-google-drive) for details.
+
+---
+
 ## Multi-Agent Setup
 
 Run multiple Claude Code agents in the same Google Chat space, each with their own named bot:
