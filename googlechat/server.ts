@@ -446,7 +446,7 @@ const mcp = new Server(
       'The sender reads Google Chat, not this session. Anything you want them to see must go through the reply tool — your transcript output never reaches their chat.',
       '',
       'Messages from Google Chat arrive as <channel source="googlechat" space_name="..." thread_name="..." message_name="..." user="..." ts="...">.',
-      'If the tag has attachment_count, the attachments attribute lists name/type/size — call download_attachment(space_name, message_name) to fetch them.',
+      'If the tag has attachment_count, the attachments attribute lists name/type/size — call download_attachment(space_name, message_name) to fetch them. For images (png, jpg, gif, webp), Read the downloaded file to see its contents — you are multimodal and can process images.',
       '',
       'THREADING RULES:',
       '- In spaces: ALWAYS reply in a thread. If thread_name is present, reply in that thread. If not, your reply starts a new thread.',

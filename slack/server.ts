@@ -381,7 +381,7 @@ const mcp = new Server(
       'The sender reads Slack, not this session. Anything you want them to see must go through the reply tool — your transcript output never reaches their chat.',
       '',
       'Messages from Slack arrive as <channel source="slack" chat_id="..." thread_ts="..." message_ts="..." user="..." ts="...">.',
-      'If the tag has file_count, the file_ids attribute has the IDs and files lists name/type/size — call download_file with a file_id to fetch them.',
+      'If the tag has file_count, the file_ids attribute has the IDs and files lists name/type/size — call download_file with a file_id to fetch them. For images (png, jpg, gif, webp), Read the downloaded file to see its contents — you are multimodal and can process images.',
       '',
       'THREADING RULES:',
       '- In channels: ALWAYS reply in a thread. If thread_ts is present, reply in that thread. If not, your reply starts a new thread under the triggering message (pass message_ts as thread_ts to the reply tool).',
