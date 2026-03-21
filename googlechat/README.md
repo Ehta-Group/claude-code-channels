@@ -55,7 +55,7 @@ Replace `<bot-name>` with a friendly name for your agent (e.g. `bubba`, `paul`, 
 ```
 
 The script automatically:
-1. Enables the Google Chat API and Cloud Pub/Sub API
+1. Enables the Google Chat API, Cloud Pub/Sub API, and **Google Drive API** (for file uploads)
 2. Creates a Pub/Sub topic named `claude-chat-<bot-name>`
 3. Grants the Chat API service account permission to publish to the topic
 4. Creates a pull subscription named `claude-chat-<bot-name>-sub`
@@ -64,6 +64,8 @@ The script automatically:
 7. Generates a JSON key file at `~/.claude/channels/googlechat/<bot-name>-key.json`
 8. Writes all credentials to `~/.claude/channels/googlechat/.env`
 
+The service account uses the `drive.file` scope, which only allows access to files it creates — it cannot read or modify any other files in your Drive.
+
 All resources are idempotent — re-running the script skips resources that already exist.
 
 ### 3. Estimated cost
@@ -71,6 +73,7 @@ All resources are idempotent — re-running the script skips resources that alre
 All GCP resources created by this script fall within free tiers for typical usage:
 - **Pub/Sub:** First 10 GiB/month free (~10 million messages)
 - **Chat API:** Free with Google Workspace
+- **Google Drive API:** Free (15 GB storage per account, uploaded files count against this)
 - **Service accounts:** Free
 
 See [Pub/Sub pricing](https://cloud.google.com/pubsub/pricing) for details.
@@ -239,6 +242,37 @@ To remove all GCP resources for a bot:
 ```
 
 This deletes the Pub/Sub topic, subscription, service account, and local key file. You'll still need to manually delete the Chat API app configuration in the Cloud Console.
+
+---
+
+## File Uploads via Google Drive
+
+Google Chat's API does not support file uploads from service accounts. To work around this, the plugin uploads files to **Google Drive** and shares a viewable link in the chat message.
+
+### How it works
+
+When Claude needs to share a file (code output, logs, images, etc.), it uses the `upload_file` tool which:
+1. Uploads the file to Google Drive using the service account
+2. Sets the file to "anyone with the link can view"
+3. Posts a message in the chat with the Drive link
+
+### What you need
+
+The `setup.sh` script handles this automatically:
+- Enables the **Google Drive API** on your GCP project
+- The service account uses the `drive.file` scope (can only access files it creates)
+
+### Security notes
+
+- The service account uses `drive.file` scope — the **most restrictive** Drive scope. It can only access files the bot itself created. It cannot read, list, or modify any of your existing Drive files.
+- Uploaded files are set to "anyone with the link can view" so chat participants can access them.
+- Files are owned by the service account and stored in its own Drive space (not your personal Drive).
+- To delete uploaded files, use the Google Drive API or Cloud Console.
+
+### Storage limits
+
+- **Max file size:** 200 MB per file
+- **Drive storage:** Service accounts get 15 GB of storage. Large files or high volume may require cleanup.
 
 ---
 
