@@ -395,7 +395,7 @@ async function uploadToDrive(filePath: string, fileName?: string): Promise<{ url
   const name = fileName ?? basename(filePath)
   const mimeType = guessMime(filePath)
 
-  // Upload file
+  // Upload file — request webViewLink in the same call to avoid a second GET
   const res = await drive.files.create({
     requestBody: {
       name,
@@ -408,24 +408,27 @@ async function uploadToDrive(filePath: string, fileName?: string): Promise<{ url
     fields: 'id,webViewLink',
   })
 
-  const fileId = res.data.id!
+  const fileId = res.data.id
+  const url = res.data.webViewLink
+  if (!fileId) throw new Error('Drive upload succeeded but returned no file ID')
 
-  // Make it viewable by anyone with the link
-  await drive.permissions.create({
-    fileId,
-    requestBody: {
-      role: 'reader',
-      type: 'anyone',
-    },
-  })
+  // Make it viewable by anyone with the link. On failure, clean up the
+  // orphaned file to avoid storage leaks.
+  try {
+    await drive.permissions.create({
+      fileId,
+      requestBody: {
+        role: 'reader',
+        type: 'anyone',
+      },
+    })
+  } catch (err) {
+    await drive.files.delete({ fileId }).catch(() => {})
+    throw err
+  }
 
-  // Get the shareable link
-  const file = await drive.files.get({
-    fileId,
-    fields: 'webViewLink',
-  })
-
-  return { url: file.data.webViewLink!, fileId }
+  if (!url) throw new Error('Drive upload succeeded but returned no shareable link')
+  return { url, fileId }
 }
 
 // Bot user ID (populated at startup)
@@ -743,7 +746,15 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         assertAllowedChat(spaceName)
         assertSendable(filePath)
 
-        const st = statSync(filePath)
+        let st: ReturnType<typeof statSync>
+        try {
+          st = statSync(filePath)
+        } catch {
+          throw new Error(`file not found: ${filePath}`)
+        }
+        if (!st.isFile()) {
+          throw new Error(`not a file: ${filePath}`)
+        }
         if (st.size > 200 * 1024 * 1024) {
           throw new Error(`file too large: ${filePath} (${(st.size / 1024 / 1024).toFixed(1)}MB, max 200MB)`)
         }
