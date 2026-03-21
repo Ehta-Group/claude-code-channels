@@ -15,13 +15,14 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import { ChatServiceClient } from '@google-apps/chat'
 import { PubSub, type Message as PubSubMessage } from '@google-cloud/pubsub'
+import { google } from 'googleapis'
 import { randomBytes } from 'crypto'
 import {
   readFileSync, writeFileSync, mkdirSync, readdirSync,
-  rmSync, statSync, renameSync, realpathSync,
+  rmSync, statSync, renameSync, realpathSync, createReadStream,
 } from 'fs'
 import { homedir } from 'os'
-import { join, sep } from 'path'
+import { join, sep, extname, basename } from 'path'
 
 const STATE_DIR = join(homedir(), '.claude', 'channels', 'googlechat')
 const ACCESS_FILE = join(STATE_DIR, 'access.json')
@@ -363,6 +364,73 @@ const pubsub = new PubSub({
   keyFilename: CREDENTIALS_PATH,
 })
 
+// Google Drive client for file uploads (Chat API doesn't support file upload
+// with service account auth, so we upload to Drive and share a link instead)
+const driveAuth = new google.auth.GoogleAuth({
+  keyFile: CREDENTIALS_PATH,
+  scopes: ['https://www.googleapis.com/auth/drive.file'],
+})
+const drive = google.drive({ version: 'v3', auth: driveAuth })
+
+const MIME_MAP: Record<string, string> = {
+  '.txt': 'text/plain', '.md': 'text/markdown', '.json': 'application/json',
+  '.js': 'text/javascript', '.ts': 'text/typescript', '.py': 'text/x-python',
+  '.html': 'text/html', '.css': 'text/css', '.csv': 'text/csv',
+  '.xml': 'application/xml', '.yaml': 'application/x-yaml', '.yml': 'application/x-yaml',
+  '.pdf': 'application/pdf', '.zip': 'application/zip', '.gz': 'application/gzip',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+  '.log': 'text/plain', '.sh': 'text/x-shellscript', '.sql': 'text/x-sql',
+}
+
+function guessMime(filePath: string): string {
+  return MIME_MAP[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
+}
+
+/**
+ * Upload a file to Google Drive and return a shareable link.
+ * The file is made viewable by anyone with the link.
+ */
+async function uploadToDrive(filePath: string, fileName?: string): Promise<{ url: string; fileId: string }> {
+  const name = fileName ?? basename(filePath)
+  const mimeType = guessMime(filePath)
+
+  // Upload file — request webViewLink in the same call to avoid a second GET
+  const res = await drive.files.create({
+    requestBody: {
+      name,
+      mimeType,
+    },
+    media: {
+      mimeType,
+      body: createReadStream(filePath),
+    },
+    fields: 'id,webViewLink',
+  })
+
+  const fileId = res.data.id
+  const url = res.data.webViewLink
+  if (!fileId) throw new Error('Drive upload succeeded but returned no file ID')
+
+  // Make it viewable by anyone with the link. On failure, clean up the
+  // orphaned file to avoid storage leaks.
+  try {
+    await drive.permissions.create({
+      fileId,
+      requestBody: {
+        role: 'reader',
+        type: 'anyone',
+      },
+    })
+  } catch (err) {
+    await drive.files.delete({ fileId }).catch(() => {})
+    throw err
+  }
+
+  if (!url) throw new Error('Drive upload succeeded but returned no shareable link')
+  return { url, fileId }
+}
+
 // Bot user ID (populated at startup)
 let botUserId = ''
 
@@ -386,7 +454,7 @@ const mcp = new Server(
       '- When handing off to another agent, @mention them IN the same thread.',
       '',
       'reply accepts file paths (files: ["/abs/path.png"]) for attachments.',
-      'Use react to add emoji reactions, update_message to update a message you previously sent, and fetch_messages to pull space or thread history.',
+      'Use react to add emoji reactions, update_message to update a message you previously sent, fetch_messages to pull space or thread history, and upload_file to share files via Google Drive links (useful for long outputs that exceed message limits).',
       '',
       'MULTI-AGENT AWARENESS:',
       '- Before responding to an @mention, use fetch_messages to read the full thread history. Another agent may have already handled the request.',
@@ -466,6 +534,20 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           message_name: { type: 'string', description: 'Full message resource name (spaces/X/messages/Y)' },
         },
         required: ['space_name', 'message_name'],
+      },
+    },
+    {
+      name: 'upload_file',
+      description: 'Upload a local file to Google Drive and share a viewable link in the chat. Use this for sending files, images, logs, or long outputs that exceed message length limits. The file is uploaded to Drive and made accessible via a shareable link.',
+      inputSchema: {
+        type: 'object' as const,
+        properties: {
+          space_name: { type: 'string', description: 'Google Chat space resource name to post the link in' },
+          file_path: { type: 'string', description: 'Absolute path to the local file to upload' },
+          thread_name: { type: 'string', description: 'Thread to post the link in. If omitted, starts a new thread.' },
+          message: { type: 'string', description: 'Optional message to accompany the file link. Defaults to the filename.' },
+        },
+        required: ['space_name', 'file_path'],
       },
     },
   ],
@@ -652,6 +734,49 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         }
         return {
           content: [{ type: 'text', text: `downloaded ${downloaded.length} attachment(s): ${downloaded.join(', ')}` }],
+        }
+      }
+
+      case 'upload_file': {
+        const spaceName = args.space_name as string
+        const filePath = args.file_path as string
+        const threadName = args.thread_name as string | undefined
+        const message = args.message as string | undefined
+
+        assertAllowedChat(spaceName)
+        assertSendable(filePath)
+
+        let st: ReturnType<typeof statSync>
+        try {
+          st = statSync(filePath)
+        } catch {
+          throw new Error(`file not found: ${filePath}`)
+        }
+        if (!st.isFile()) {
+          throw new Error(`not a file: ${filePath}`)
+        }
+        if (st.size > 200 * 1024 * 1024) {
+          throw new Error(`file too large: ${filePath} (${(st.size / 1024 / 1024).toFixed(1)}MB, max 200MB)`)
+        }
+
+        const fileName = basename(filePath)
+        const { url } = await uploadToDrive(filePath, fileName)
+
+        const text = message
+          ? `${message}\n${url}`
+          : `📎 ${fileName}\n${url}`
+
+        const [response] = await chatClient.createMessage({
+          parent: spaceName,
+          message: {
+            text,
+            ...(threadName ? { thread: { name: threadName } } : {}),
+          },
+          ...(threadName ? { messageReplyOption: 'REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD' } : {}),
+        })
+
+        return {
+          content: [{ type: 'text', text: `uploaded and shared: ${url} (message: ${response.name})` }],
         }
       }
 

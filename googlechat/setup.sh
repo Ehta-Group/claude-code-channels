@@ -94,8 +94,8 @@ echo ""
 # ---------------------------------------------------------------------------
 # Step 1: Enable APIs
 # ---------------------------------------------------------------------------
-echo "→ Enabling Google Chat API and Pub/Sub API..."
-gcloud services enable chat.googleapis.com pubsub.googleapis.com \
+echo "→ Enabling Google Chat API, Pub/Sub API, and Google Drive API..."
+gcloud services enable chat.googleapis.com pubsub.googleapis.com drive.googleapis.com \
   --project="${PROJECT_ID}" --quiet
 
 # ---------------------------------------------------------------------------
