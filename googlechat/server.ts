@@ -172,11 +172,20 @@ function pruneExpired(a: Access): boolean {
 // ---------------------------------------------------------------------------
 
 function assertSendable(f: string): void {
-  let real, stateReal: string
+  let stateReal: string
+  try {
+    stateReal = realpathSync(STATE_DIR)
+  } catch {
+    // If state dir doesn't exist yet, nothing to protect
+    return
+  }
+  let real: string
   try {
     real = realpathSync(f)
-    stateReal = realpathSync(STATE_DIR)
-  } catch { return }
+  } catch {
+    // File doesn't exist yet — statSync will catch later
+    return
+  }
   const inbox = join(stateReal, 'inbox')
   if (real.startsWith(stateReal + sep) && !real.startsWith(inbox + sep)) {
     throw new Error(`refusing to send channel state: ${f}`)
@@ -185,6 +194,15 @@ function assertSendable(f: string): void {
 
 // Track known DM spaces — in Google Chat, DM space names differ from user IDs.
 const knownDmChannels = new Map<string, string>() // spaceName -> userId
+const DM_CHANNEL_CAP = 500
+
+function trackDmChannel(spaceName: string, userId: string): void {
+  knownDmChannels.set(spaceName, userId)
+  if (knownDmChannels.size > DM_CHANNEL_CAP) {
+    const first = knownDmChannels.keys().next().value
+    if (first) knownDmChannels.delete(first)
+  }
+}
 
 function assertAllowedChat(spaceName: string): void {
   const access = loadAccess()
@@ -222,7 +240,7 @@ function gate(senderId: string, spaceName: string, channelType: string, isMentio
   // DMs
   if (channelType === 'im') {
     if (access.allowFrom.includes(senderId)) {
-      knownDmChannels.set(spaceName, senderId)
+      trackDmChannel(spaceName, senderId)
       return { action: 'deliver', access }
     }
     if (access.dmPolicy === 'allowlist') return { action: 'drop' }
@@ -396,7 +414,6 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           space_name: { type: 'string', description: 'Google Chat space resource name (spaces/...)' },
           text: { type: 'string', description: 'Message text' },
           thread_name: { type: 'string', description: 'Thread resource name to reply in. If omitted for a space message, starts a new thread.' },
-          files: { type: 'array', items: { type: 'string' }, description: 'Absolute file paths to attach. Max 10 files, 25MB each.' },
         },
         required: ['space_name', 'text'],
       },
@@ -462,20 +479,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const spaceName = args.space_name as string
         const text = args.text as string
         const threadName = args.thread_name as string | undefined
-        const files = (args.files as string[] | undefined) ?? []
 
         assertAllowedChat(spaceName)
-
-        for (const f of files) {
-          assertSendable(f)
-          const st = statSync(f)
-          if (st.size > MAX_ATTACHMENT_BYTES) {
-            throw new Error(`file too large: ${f} (${(st.size / 1024 / 1024).toFixed(1)}MB, max 25MB)`)
-          }
-        }
-        if (files.length > MAX_FILES_PER_MESSAGE) {
-          throw new Error(`too many files: ${files.length} (max ${MAX_FILES_PER_MESSAGE})`)
-        }
 
         const access = loadAccess()
         const limit = Math.max(1, Math.min(access.textChunkLimit ?? MAX_CHUNK_LIMIT, MAX_CHUNK_LIMIT))
@@ -504,27 +509,6 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           throw new Error(`reply failed after ${sentNames.length} of ${chunks.length} chunk(s) sent: ${msg}`)
-        }
-
-        // Upload files as separate messages in the thread
-        for (const f of files) {
-          try {
-            const fileData = readFileSync(f)
-            const fileName = f.split('/').pop() ?? 'file'
-            await chatClient.createMessage({
-              parent: spaceName,
-              message: {
-                text: `[attachment: ${fileName}]`,
-                ...(threadName ? { thread: { name: threadName } } : {}),
-              },
-              ...(threadName ? { messageReplyOption: 'REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD' } : {}),
-            })
-            // Note: Google Chat API file upload via uploadAttachment requires
-            // additional media upload which is complex. For now, mention the file.
-            // Full binary upload would use the REST API with multipart upload.
-          } catch (err) {
-            process.stderr.write(`googlechat channel: file upload failed for ${f}: ${err}\n`)
-          }
         }
 
         const result =
@@ -798,10 +782,21 @@ async function handlePubSubMessage(pubsubMessage: PubSubMessage): Promise<void> 
   const isDm = spaceType === 'DM' || spaceType === 'DIRECT_MESSAGE'
   const channelType = isDm ? 'im' : 'channel'
 
-  // Check if bot is mentioned in the text (Google Chat strips @mentions
-  // but includes them as annotations in the event; simplest check is
-  // whether the text originally had the bot's name)
-  const isMentioned = botUserId ? text.includes(`@${botUserId}`) || text.includes(botUserId) : false
+  // Check if bot is mentioned via annotations (Google Chat provides
+  // userMention annotations for @mentions, which is more reliable than
+  // text matching since the display text may differ from the user ID).
+  let isMentioned = false
+  const annotations = message.annotations ?? []
+  for (const ann of annotations) {
+    if (ann.type === 'USER_MENTION' && ann.userMention?.user?.name === botUserId) {
+      isMentioned = true
+      break
+    }
+  }
+  // Fallback: check text for bot name (handles edge cases where annotations are missing)
+  if (!isMentioned && botUserId) {
+    isMentioned = text.includes(`@${botUserId}`) || text.includes(botUserId)
+  }
 
   // Attachment metadata
   const attachments = message.attachment ?? []

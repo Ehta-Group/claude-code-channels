@@ -169,11 +169,20 @@ function pruneExpired(a: Access): boolean {
 // ---------------------------------------------------------------------------
 
 function assertSendable(f: string): void {
-  let real, stateReal: string
+  let stateReal: string
+  try {
+    stateReal = realpathSync(STATE_DIR)
+  } catch {
+    // If state dir doesn't exist yet, nothing to protect
+    return
+  }
+  let real: string
   try {
     real = realpathSync(f)
-    stateReal = realpathSync(STATE_DIR)
-  } catch { return }
+  } catch {
+    // File doesn't exist yet — statSync will catch later
+    return
+  }
   const inbox = join(stateReal, 'inbox')
   if (real.startsWith(stateReal + sep) && !real.startsWith(inbox + sep)) {
     throw new Error(`refusing to send channel state: ${f}`)
@@ -182,6 +191,15 @@ function assertSendable(f: string): void {
 
 // Track known DM channels — in Slack, DM channel IDs differ from user IDs.
 const knownDmChannels = new Map<string, string>() // channelId -> userId
+const DM_CHANNEL_CAP = 500
+
+function trackDmChannel(channelId: string, userId: string): void {
+  knownDmChannels.set(channelId, userId)
+  if (knownDmChannels.size > DM_CHANNEL_CAP) {
+    const first = knownDmChannels.keys().next().value
+    if (first) knownDmChannels.delete(first)
+  }
+}
 
 function assertAllowedChat(chat_id: string): void {
   const access = loadAccess()
@@ -219,7 +237,7 @@ function gate(senderId: string, channelId: string, channelType: string, isMentio
   // DMs
   if (channelType === 'im') {
     if (access.allowFrom.includes(senderId)) {
-      knownDmChannels.set(channelId, senderId)
+      trackDmChannel(channelId, senderId)
       return { action: 'deliver', access }
     }
     if (access.dmPolicy === 'allowlist') return { action: 'drop' }
@@ -292,6 +310,7 @@ function chunk(text: string, limit: number, mode: 'length' | 'newline'): string[
 let slackApp: App
 
 const userNameCache = new Map<string, string>()
+const USER_CACHE_CAP = 500
 
 async function resolveUserName(userId: string): Promise<string> {
   const cached = userNameCache.get(userId)
@@ -300,6 +319,10 @@ async function resolveUserName(userId: string): Promise<string> {
     const info = await slackApp.client.users.info({ user: userId })
     const name = info.user?.profile?.display_name || info.user?.real_name || info.user?.name || userId
     userNameCache.set(userId, name)
+    if (userNameCache.size > USER_CACHE_CAP) {
+      const first = userNameCache.keys().next().value
+      if (first) userNameCache.delete(first)
+    }
     return name
   } catch {
     return userId
