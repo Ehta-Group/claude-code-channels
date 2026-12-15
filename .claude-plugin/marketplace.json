@@ -1,0 +1,11 @@
+{
+  "name": "ehta-channels",
+  "owner": { "name": "Ehta Group" },
+  "plugins": [
+    {
+      "name": "googlechat",
+      "source": "./googlechat",
+      "description": "Google Chat channel for Claude Code (Ehta fork: domain-only Drive sharing, locked dependencies)"
+    }
+  ]
+}
