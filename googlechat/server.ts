@@ -926,7 +926,12 @@ async function handlePubSubMessage(pubsubMessage: PubSubMessage): Promise<void> 
   let isMentioned = false
   const annotations = message.annotations ?? []
   for (const ann of annotations) {
-    if (ann.type === 'USER_MENTION' && ann.userMention?.user?.name === botUserId) {
+    // Ehta fork: Chat identifies the app in mentions by a numeric users/<id>,
+    // not by the service account email used for botUserId. Chat only sends
+    // space MESSAGE events to an app when it is @mentioned, so any BOT mention
+    // in the event is this app.
+    const mentioned = ann.userMention?.user
+    if (ann.type === 'USER_MENTION' && (mentioned?.name === botUserId || mentioned?.type === 'BOT')) {
       isMentioned = true
       break
     }
@@ -948,7 +953,10 @@ async function handlePubSubMessage(pubsubMessage: PubSubMessage): Promise<void> 
   // Run through the gate
   const result = gate(senderId, spaceName, channelType, isMentioned, text)
 
-  if (result.action === 'drop') return
+  if (result.action === 'drop') {
+    if (!isDm) process.stderr.write(`googlechat channel: dropped message in ${spaceName} (mentioned=${isMentioned}, allowlisted=${spaceName in loadAccess().groups})\n`)
+    return
+  }
 
   if (result.action === 'pair') {
     const lead = result.isResend ? 'Still pending' : 'Pairing required'
