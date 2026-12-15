@@ -363,3 +363,11 @@ The `setup.sh` script handles this automatically:
 
 **"GOOGLE_APPLICATION_CREDENTIALS required" on start:**
 - Re-run the setup script or manually set credentials: `/googlechat:configure <key-path> <project> <subscription>`
+
+## Ehta fork
+
+Changes in [Ehta-Group/claude-code-channels](https://github.com/Ehta-Group/claude-code-channels):
+
+- `upload_file` shares the Drive file only with the Workspace domain set in `GOOGLECHAT_SHARE_DOMAIN`
+  (in `~/.claude/channels/googlechat/.env`), never "anyone with the link". Without it, uploads are refused.
+- `bun install --frozen-lockfile`: dependencies come from `bun.lock` only, never newer versions at startup.

@@ -389,9 +389,13 @@ function guessMime(filePath: string): string {
 
 /**
  * Upload a file to Google Drive and return a shareable link.
- * The file is made viewable by anyone with the link.
+ * Ehta fork: the file is shared only with the Workspace domain in
+ * GOOGLECHAT_SHARE_DOMAIN (never "anyone with the link"). Without it,
+ * uploads are refused.
  */
 async function uploadToDrive(filePath: string, fileName?: string): Promise<{ url: string; fileId: string }> {
+  const shareDomain = process.env.GOOGLECHAT_SHARE_DOMAIN
+  if (!shareDomain) throw new Error('upload_file is disabled: set GOOGLECHAT_SHARE_DOMAIN to allow domain-only sharing')
   const name = fileName ?? basename(filePath)
   const mimeType = guessMime(filePath)
 
@@ -412,14 +416,16 @@ async function uploadToDrive(filePath: string, fileName?: string): Promise<{ url
   const url = res.data.webViewLink
   if (!fileId) throw new Error('Drive upload succeeded but returned no file ID')
 
-  // Make it viewable by anyone with the link. On failure, clean up the
+  // Make it viewable within the Workspace domain only. On failure, clean up the
   // orphaned file to avoid storage leaks.
   try {
     await drive.permissions.create({
       fileId,
       requestBody: {
         role: 'reader',
-        type: 'anyone',
+        type: 'domain',
+        domain: shareDomain,
+        allowFileDiscovery: false,
       },
     })
   } catch (err) {
