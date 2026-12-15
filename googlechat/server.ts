@@ -359,6 +359,15 @@ const chatClient = new ChatServiceClient({
   keyFilename: CREDENTIALS_PATH,
 })
 
+// Ehta fork: reading space history needs app authentication with the
+// chat.app.messages.readonly scope (one-time Workspace admin approval of the
+// app's Marketplace listing). The default client's token is refused for
+// spaces.messages.list.
+const historyClient = new ChatServiceClient({
+  keyFilename: CREDENTIALS_PATH,
+  scopes: ['https://www.googleapis.com/auth/chat.app.messages.readonly'],
+})
+
 const pubsub = new PubSub({
   projectId: PROJECT_ID,
   keyFilename: CREDENTIALS_PATH,
@@ -649,14 +658,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         let messages: any[]
         if (threadName) {
           // Google Chat API: filter messages by thread
-          const [result] = await chatClient.listMessages({
+          const [result] = await historyClient.listMessages({
             parent: spaceName,
             pageSize: fetchLimit,
             filter: `thread.name = "${threadName}"`,
           })
           messages = result ?? []
         } else {
-          const [result] = await chatClient.listMessages({
+          const [result] = await historyClient.listMessages({
             parent: spaceName,
             pageSize: fetchLimit,
           })
